@@ -12,8 +12,10 @@ import { initEmbed } from './core/embed';
 import { cloud } from './core/cloud';
 import { initAnalytics, track } from './core/analytics';
 import { tuning } from './game/tuning';
+import { readChallenge } from './game/challenge';
 
 autoScaleUI();
+readChallenge();
 
 const game = createGame({
   type: Phaser.AUTO,

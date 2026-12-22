@@ -18,6 +18,7 @@ import { specialOf } from './game/specials';
 import { boosterById, BOOSTERS, boosters, BOOSTER_WINDOW, type Booster, type BoosterId } from './game/boosters';
 import { HUNT, hunt, type HuntPrize } from './game/hunt';
 import { daily as dailyRun, DAILY_BONUS, dailyMissions, type DailyResult } from './game/daily';
+import { challenge } from './game/challenge';
 import { STREAK, streak, type StreakGift } from './game/streak';
 import { dev } from './core/dev';
 import { ads, localDay, type ShowAd } from './core/ads';
@@ -86,6 +87,9 @@ let coachQueue: CoachTip[] = [];
 let coachSeen = new Set<string>();
 let coachTimer = 0;
 let comboTimer = 0;
+let countTimer = 0;
+let goalTimer = 0;
+let depthRoll = 0; // the results card's depth counting up
 const SAVE_ME_SECONDS = 5;
 let diveEnded = false; // the next title screen comes straight after a dive
 let showcase: ReturnType<typeof liveDiver> | undefined; // the title's big, live-drawn diver
@@ -363,12 +367,17 @@ export const ui = {
       $('againBtn').click();
     });
     on('dailyBtn', () => { enterFullscreen(); lockLandscape(); h.daily(); });
+    on('challengeCard', () => { enterFullscreen(); lockLandscape(); h.daily(); });
+    on('shareBtn', () => void challenge.share(dailyRun.best).then(r => {
+      if (r === 'copied') $('shareBtn').lastChild!.textContent = 'Copied! Paste it to a friend';
+      else if (r === 'failed') $('shareBtn').lastChild!.textContent = 'Couldn’t copy the link';
+    }));
     document.querySelectorAll<HTMLButtonElement>('[data-board]').forEach(b => b.addEventListener('click', () => {
       buzz(6);
       void openBoard(b.dataset.board === 'today');
     }));
     on('pauseBtn', h.pause);
-    $('specialBtn').addEventListener('click', () => { sfx.unlock(); h.special(); });
+    $('specialBtn').addEventListener('click', () => { sfx.unlock(); $('specialBtn').blur(); h.special(); });
     $('boosterBar').addEventListener('click', e => {
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-booster]');
       if (b && !h.booster(b.dataset.booster as BoosterId)) nope(b);
@@ -498,6 +507,8 @@ export const ui = {
   typing() { return document.activeElement instanceof HTMLInputElement; },
 
   screen(name: Screen) {
+    // A button clicked on the way into a dive mustn't keep the focus, or Space (swim up) would press it again.
+    if (!name) (document.activeElement as HTMLElement | null)?.blur?.();
     for (const id of SCREENS) $(id).hidden = id !== name;
     // The update banner only shows on the title hub: never mid-dive, and never over a menu card.
     holdUpdates(name !== 'title');
@@ -508,7 +519,7 @@ export const ui = {
     $('hud').hidden = !visible;
     $('specialBtn').hidden = !visible;
     if (!visible) $('boosterBar').hidden = true;
-    if (!visible) { this.lowO2(false); this.hint(null); this.guide(false); this.coach(null); }
+    if (!visible) { this.goal(null); this.stopCountdown(); this.lowO2(false); this.hint(null); this.guide(false); this.coach(null); }
     $('ui').classList.toggle('diving', visible);
   },
 
@@ -557,7 +568,12 @@ export const ui = {
     $('shopDot').hidden = !UPGRADES.some(u => isNewUpgrade(u.id)) && !GADGETS.some(g => isNewGadget(g.id));
 
     // The mission set on the hub (as Jetpack Joyride does); CSS shows only the next unfinished one.
-    $('titleQuests').hidden = !store.get('learned', false);
+    // A friend's challenge takes the missions card's place until it's beaten (or the day is over).
+    const dare = challenge.depth > dailyRun.best ? challenge.depth : 0, ended = challenge.expired && !dailyRun.tries;
+    $('challengeCard').hidden = !dare && !ended;
+    $('challengeText').innerHTML = dare ? `<b>Beat your friend’s ${dare.toLocaleString()} m</b><small>${dailyRun.best ? `Your best today: ${dailyRun.best.toLocaleString()} m` : 'Same trench, today only'}</small>`
+      : '<b>That challenge has ended</b><small>Dive today’s trench instead</small>';
+    $('titleQuests').hidden = !store.get('learned', false) || !!dare || ended;
     $('tqSet').textContent = `${done} of ${set.length} done`;
     $('tqList').innerHTML = set.map(m => {
       const frac = m.done ? 1 : Math.min(1, m.progress / m.target);
@@ -701,8 +717,8 @@ export const ui = {
     el.hidden = false;
   },
 
-  /** A first-open popover is up (the game's keys stay quiet). */
-  askingAge() { return ['ageGate', 'namePop', 'cookieBar', 'streakPop'].some(id => !$(id).hidden); },
+  /** A popover is up over the title (the game's keys stay quiet). */
+  popupOpen() { return ['ageGate', 'namePop', 'cookieBar', 'streakPop', 'installOffer', 'rotateHint'].some(id => !$(id).hidden); },
 
   /** Once a day, on opening the game: the login streak's gift for today, then `next`. */
   offerStreak(next: () => void) {
@@ -1102,6 +1118,7 @@ export const ui = {
       let left = SAVE_ME_SECONDS;
       count.textContent = String(left);
       const tick = window.setInterval(() => {
+        if (document.hidden) return; // a call or another app: the choice waits
         left--;
         count.textContent = String(Math.max(0, left));
         if (left > 0) sfx.tone(660, 0.06, { type: 'triangle', vol: 0.05 });
@@ -1116,8 +1133,10 @@ export const ui = {
         if (choice) this.screen(null);
         resolve(choice);
       };
-      $('savemeYes').onclick = () => { buzz(10); done('shell'); };
-      $('savemeNo').onclick = () => { buzz(6); done(null); };
+      // The card pops up mid-swipe: ignore a tap that was really steering.
+      const shownAt = performance.now(), meant = () => performance.now() - shownAt > 350;
+      $('savemeYes').onclick = () => { if (!meant()) return; buzz(10); done('shell'); };
+      $('savemeNo').onclick = () => { if (!meant()) return; buzz(6); done(null); };
       void (ad ?? Promise.resolve(null)).then(show => {
         if (over) return;
         if (!show) { if (!canPay) done(null); return; }
@@ -1136,8 +1155,10 @@ export const ui = {
   showOver(o: {
     depth: number; reason: string; zone: string; best: number; isBest: boolean; pearls: number;
     close: string; results: MissionResult[]; earned: { label: string; n: number }[]; rankUp: RankUp | null;
-    /** A cave this dive opened, if any. */
-    opened: string | null;
+    /** Caves this dive opened. */
+    opened: string[];
+    /** The next cave to open from here: your best so far and the depth it takes. */
+    next: { name: string; best: number; need: number } | null;
     /** Treasure chests found this dive (already paid out), shut until tapped. */
     chests: ChestPrize[];
     /** The weekly Pearl Hunt: pearls counted before this dive, and prizes it just won. */
@@ -1155,7 +1176,7 @@ export const ui = {
     store.set('divesDone', store.get('divesDone', 0) + 1);
     const stars = STAR_DEPTHS.filter(d => o.depth >= d).length;
     $('stars').innerHTML = STAR_DEPTHS.map((_, i) => STAR_SVG.replace('class="k-star"', `class="k-star${i < stars ? ' on' : ''}"`)).join('');
-    $('overDepth').textContent = o.depth.toLocaleString();
+    rollDepth(o.depth);
     $('overReason').textContent = `${o.reason} · ${o.zone}`;
     // Not a record: show the best to beat and how far off it was.
     $('overBest').hidden = o.isBest || o.best <= 0;
@@ -1185,8 +1206,16 @@ export const ui = {
       const unlocked = SKINS.find(d => d.rank === o.rankUp!.rank);
       up.innerHTML = `Rank up! You're rank ${o.rankUp.rank}: coin bonus ×${deepMissions.bonus.toFixed(1)}${unlocked ? ` and <b>${unlocked.name}</b> unlocked` : ''}`;
     } else if (o.newDivers.length) up.innerHTML = `New diver earned: <b>${o.newDivers.join('</b> and <b>')}</b>! Wear them from Divers.`;
-    $('overCave').hidden = !o.opened;
-    if (o.opened) $('overCave').innerHTML = `New cave unlocked: <b>${o.opened}</b>! Pick it on the title screen.`;
+    $('overCave').hidden = !o.opened.length;
+    if (o.opened.length) $('overCave').innerHTML = `New cave unlocked: <b>${o.opened.join('</b> and <b>')}</b>! Pick it on the title screen.`;
+    // After a Daily Dive: send it to a friend (their rules rule out links inside Lagos Life).
+    const mine = dailyRun.best, dare = challenge.depth;
+    $('overShare').hidden = !o.daily || !mine || lagos.on || dev.on;
+    $('shareNote').hidden = !dare;
+    $('shareNote').textContent = mine > dare ? `You beat your friend’s ${dare.toLocaleString()} m!` : `Your friend’s ${dare.toLocaleString()} m: ${(dare - mine + 1).toLocaleString()} m to go`;
+    $('shareBtn').innerHTML = `${icon('share')}<span>Challenge a friend</span>`;
+    $('overNext').hidden = !o.next;
+    if (o.next) $('overNext').innerHTML = `<span>${icon('lock')}<b>${o.next.name}</b> opens in ${(o.next.need - o.next.best).toLocaleString()} m</span><i><b style="transform:scaleX(${o.next.best / o.next.need})"></b></i>`;
     this.hud(false);
     this.screen('over');
   },
@@ -1200,9 +1229,10 @@ export const ui = {
 
   setDepth(m: number) {
     if (m === shownDepth) return;
+    const was = shownDepth;
     shownDepth = m;
     $('depth').textContent = m.toLocaleString();
-    if (m > 0 && m % 100 === 0) bump($('depthPill'));
+    if (Math.floor(m / 100) > Math.floor(was / 100)) bump($('depthPill')); // Turbo can skip the exact hundred
   },
 
   /** `passed`: the dive is past the best, so the pill counts the new record live and glows. No best yet: no pill. */
@@ -1318,6 +1348,36 @@ export const ui = {
     lowShown = on;
     $('lowO2').classList.toggle('on', on);
   },
+
+  /** A mission chip along the bottom: just done (with its coins), or nearly there. null hides it. */
+  goal(text: string | null, label = '', reward = 0) {
+    const el = $('goal');
+    clearTimeout(goalTimer);
+    el.hidden = !text;
+    if (!text) return;
+    el.classList.toggle('done', reward > 0);
+    el.innerHTML = `<i>${icon('star')}</i><span><small>${label}</small><b>${text}</b></span>${reward ? `<em>+${coinTag(reward)}</em>` : ''}`;
+    el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
+    goalTimer = window.setTimeout(() => { el.hidden = true; }, 2600);
+  },
+
+  /** 3-2-1 before a paused dive starts moving again. */
+  countingDown: false,
+  countdown(done: () => void) {
+    const el = $('countdown');
+    let n = 3;
+    this.countingDown = true;
+    const show = () => {
+      if (!n) { this.stopCountdown(); done(); return; }
+      el.textContent = String(n--);
+      el.hidden = false;
+      el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+      sfx.tone(n ? 523 : 784, 0.09, { type: 'triangle', vol: 0.06 });
+      countTimer = window.setTimeout(show, 450);
+    };
+    show();
+  },
+  stopCountdown() { clearTimeout(countTimer); this.countingDown = false; $('countdown').hidden = true; },
 
   /** Short pop-up message near the diver's lane; `good` for power-ups, otherwise a red hit flash too. */
   damage(text: string, good = false) {
@@ -1561,6 +1621,23 @@ function markSeen(key: string, isNew: boolean) {
   if (!isNew) return;
   seen.add(key);
   store.set('seen', [...seen]);
+}
+
+/** The dive's depth counts up on the results card, ticking as it goes. */
+function rollDepth(depth: number) {
+  const el = $('overDepth'), t0 = performance.now(), ms = Math.min(900, 250 + depth);
+  cancelAnimationFrame(depthRoll);
+  if (reduceMotion.matches) { el.textContent = depth.toLocaleString(); return; }
+  let ticked = 0;
+  const frame = (now: number) => {
+    const t = Math.min(1, Math.max(0, now - t0) / ms), e = 1 - (1 - t) ** 3;
+    el.textContent = Math.round(depth * e).toLocaleString();
+    if (t < 1 && now - ticked > 70) { ticked = now; sfx.tone(440 + 440 * e, 0.04, { type: 'triangle', vol: 0.03 }); }
+    if (t < 1 && !$('over').hidden) depthRoll = requestAnimationFrame(frame);
+    else el.textContent = depth.toLocaleString();
+  };
+  el.textContent = '0';
+  depthRoll = requestAnimationFrame(frame);
 }
 
 function bump(el: HTMLElement) {

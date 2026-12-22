@@ -26,7 +26,9 @@ export const daily = {
   get best() { return saved().best; },
   get tries() { return saved().tries; },
   /** Count a finished Daily Dive. Returns whether it beat today's best, and the first-dive bonus paid. */
-  finish(depth: number): { isBest: boolean; bonus: number } {
+  finish(depth: number, day = dayKey()): { isBest: boolean; bonus: number } {
+    // Started before midnight UTC and finished after: that was yesterday's trench, so it can't count towards today's.
+    if (day !== dayKey()) return { isBest: false, bonus: 0 };
     const s = saved(), bonus = s.tries === 0 ? DAILY_BONUS : 0;
     const isBest = depth > s.best;
     store.set('daily', { day: s.day, best: Math.max(s.best, depth), tries: s.tries + 1 });

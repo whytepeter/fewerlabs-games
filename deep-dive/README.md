@@ -21,6 +21,8 @@ Import this repository in Vercel and set **Root Directory** to `deep-dive`. `ver
 
 Anonymous sign-in, a cloud backup of progress (coins, suits, missions, best depth, name) and a global depth leaderboard. Without the env vars below the game runs fully offline from localStorage, exactly as before. Firebase loads lazily after the first frame; all of it lives in `src/core/cloud.ts`.
 
+The same boards plant other divers' flags in the trench (`src/game/rivals.ts`): about one small read per 200 m of new depth, cached for five minutes. After a Daily Dive, players can share a challenge link, `/?daily=YYYY-MM-DD&m=1240` (`src/game/challenge.ts`), which only counts on that day.
+
 - **Env vars** (see `.env.example`): `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`. Set them in the Vercel project too.
 - **Firebase console:** enable Authentication > Anonymous, Google and Email/Password (players start as guests and can save their progress to Google or email from Settings), add the game's domains under Authentication > Settings > Authorized domains, create a Firestore database, then deploy the rules from `../firebase`: `firebase deploy --only firestore:rules --project <id>`.
 - **Local testing without a project:** `npm run emulators` (needs Java), then put the demo values from `.env.example` in `.env.development.local` and run `npm run dev`.

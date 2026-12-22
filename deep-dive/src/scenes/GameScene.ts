@@ -12,6 +12,8 @@ import { rollTreasure, treasureLog, type Treasure } from '../game/treasures';
 import { bestKey, CAVES, currentCave, isUnlocked, selectCave, type CaveDef, type CaveId, type Kind, type SpikeLook } from '../game/caves';
 import { DIVER_PERK, getDiver, grantEarned, migrateDivers, rankLocked, SKINS, skinIndex, suits, type DiverPerk } from '../game/skins';
 import { lifetime } from '../game/lifetime';
+import { rivals } from '../game/rivals';
+import { challenge } from '../game/challenge';
 import { bubbleAir, lifelineChance, magnetTime, shieldTime, upgrades } from '../game/upgrades';
 import { AIR_SAVER, CHARM_WINDOW, gadgets, HEAD_START_SHIELD, HEAD_START_TURBO, LUCKY_CLAM, PEARL_PULL_RANGE, type GadgetId } from '../game/gadgets';
 import { deepMissions } from '../game/missions';
@@ -62,7 +64,12 @@ interface Kelp { x: number; side: 0 | 1; len: number; w: number; ph: number; str
  */
 interface Icicle { x: number; len: number; w: number; lead: number; late: boolean; shake: number; drop: number; vy: number; falling: boolean; stuck?: boolean; gap?: number; passed?: boolean; gone?: boolean }
 /** Anything you swim into to collect: air bubbles, pearls and power-ups. */
-interface Pickup { type: 'air' | 'pearl' | 'chest' | 'shell' | Perk; x: number; y: number; ph: number; sprite: Image; glow: Image }
+interface Pickup { type: 'air' | 'pearl' | 'chest' | 'shell' | Perk; x: number; y: number; ph: number; sprite: Image; glow: Image; row?: PearlRow }
+/** A row of pearls, to tell when every one of them was collected. */
+interface PearlRow { left: number; missed: boolean }
+/** Another diver's flag on the trench floor, at the depth they reached. */
+interface Flag { name: string; depth: number; friend: boolean; passed: boolean }
+interface Popup { text: Phaser.GameObjects.Text; age: number; dy: number }
 
 const TAU = Math.PI * 2;
 const clamp = Phaser.Math.Clamp;
@@ -81,6 +88,7 @@ const STEER = 1300;            // steering acceleration
 const MAGNET_RANGE = 170;
 const CLOSE_CALL = 22;         // clearance (px) that still counts as a close call
 const COMBO_WINDOW = 4;        // seconds to chain the next close call before the combo banks
+const COMBO_HOT = 5;           // from here the combo glows, trails sparkles and lifts the music
 const COMBO_MAX = 10;          // a chained close call pays up to this many coins (×10 chain = 55 in the pot)
 const LIFELINE_FROM = 120;     // metres before the rare lifeline pickup can appear
 const SLOWMO_TIME = 0.6, SLOWMO_RATE = 0.3; // the lifeline's slow-motion save
@@ -100,16 +108,28 @@ type Stream = (typeof STREAMS)[number];
 const PERK_FIRST: Gap = [80, 40, 160], PERK_GAP: Gap = [150, 130, 520];
 const CHEST_FIRST: Gap = [250, 500, 1300], CHEST_GAP: Gap = [450, 950, 2600];
 const SHELL_FIRST: Gap = [1700, 700, 3000], SHELL_GAP: Gap = [2000, 1700, 6000];
+const QUIT_MIN = 30;           // metres before a dive left from the pause menu counts
 const CALM = 70;               // metres of fewer creatures after each new zone (a breather before the next climb)
 const KELP_SLOW = 0.55, KELP_HOLD = 0.35;   // tangled in kelp: forward speed, and how long it lingers after you're out
 const ICICLE_SHAKE = 0.35, ICICLE_G = 1100, ICICLE_SINK = 0.3;  // seconds an icicle shakes before it drops, how fast it falls, and how much of it buries in the floor
 const BASE_H = 440;            // logical trench height the world is designed for; phones (~375–430 px) see a little more, big screens a little less
 const OUTLINE = 0x16233b;
 const CORAL = [0xff7aa8, 0xff9f43, 0xb07cff, 0xffd23f];
+/** Hit-stop: how long (s) the trench freezes on a hit, on the last one, and when Turbo smashes something. */
+const STOP_HIT = 0.07, STOP_LAST = 0.16, STOP_SMASH = 0.035;
+/** Pearls in a row climb this scale (semitones), a note per pearl, until PEARL_BREAK seconds pass without one. */
+const PEARL_NOTES = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24], PEARL_BREAK = 1.3;
+/** A whole pearl row collected pays 1 coin, one more for each row in a row, up to this many. */
+const ROW_MAX = 3;
+/** Small numbers and words that float up beside the diver, reused. */
+const POPUPS = 6, POPUP_TIME = 0.75;
+/** Other divers' flags: closer than this (m) to your best or a friend's flag, one is left out (the labels would collide). */
+const FLAG_CLEAR = 40, FLAG_RIVAL = 0x4fc3ff, FLAG_FRIEND = 0xff7ab8, FLAG_LABELS = 3;
 const MOTES = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), z: rand(0.25, 1) }));
 /** A rare sight in the far background (no gameplay): a whale, only while the water is still lit. */
 interface Sight { kind: 'whale'; born: number; y: number; size: number }
 const SIGHT_GAP: [number, number] = [35, 75]; // seconds between sights
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 /** Portrait turns the dive 90° (see style.css): you sink down the screen and steer left/right. */
 const portraitView = () => matchMedia('(orientation: portrait)').matches;
 const REASONS: Record<Kind, string> = {
@@ -145,6 +165,15 @@ const SWORD_AT = 360, SWORD_WARN = 0.5, SWORD_SPEED = 460;
 const EEL_CYCLE = 2.4, EEL_ON = 1.0, EEL_HALF = 40;
 const PICKUP_TEX: Record<Pickup['type'], string> = { air: 'air', pearl: 'pearl', chest: 'chest', shell: 'shell', shield: 'pk-shield', magnet: 'pk-magnet', lifeline: 'pk-life', turbo: 'pk-turbo' };
 const PICKUP_GLOW: Record<Pickup['type'], number> = { air: 0x96e6ff, pearl: 0xffc2e6, chest: 0xffd23f, shell: 0x5ff0ff, shield: 0x5fb4ff, magnet: 0xff8fa8, lifeline: 0xffd23f, turbo: 0xff9f43 };
+
+/** A mission open at the start of the dive: `from` is what earlier dives already did towards it. */
+interface Goal { text: string; stat: string; from: number; target: number; reward: number; near?: boolean }
+/** Every unfinished mission (the set and today's three) that a dive in progress can complete. */
+function openGoals(): Goal[] {
+  const pick = (m: { text: string; stat: string; kind: string; target: number; reward: number; progress: number; done?: boolean }): Goal[] =>
+    m.done || m.stat === 'dives' || m.stat === 'daily' ? [] : [{ text: m.text, stat: m.stat, from: m.kind === 'run' ? 0 : m.progress, target: m.target, reward: m.reward }];
+  return [...deepMissions.active.flatMap(pick), ...dailyMissions.list.flatMap(pick)];
+}
 
 export class GameScene extends Phaser.Scene {
   private state: State = 'title';
@@ -210,6 +239,22 @@ export class GameScene extends Phaser.Scene {
   private bestWarned = false;
   private bestPassed = false;
   private runPearls = 0;
+  private stopT = 0;         // seconds of hit-stop left
+  private squash = 0;        // the diver's squash (+ wide, - tall), on a spring
+  private squashV = 0;
+  private rush = 0;          // 0..1: how much the water streaks past (Turbo)
+  private pearlNote = 0;     // how far up the scale the pearl notes have climbed
+  private pearlT = 0;        // runT of the last pearl
+  private rowStreak = 0;     // whole pearl rows collected back to back
+  private smashes = 0;       // creatures smashed in this Turbo
+  private glitterT = 0;      // time to the next sparkle of a hot combo's trail
+  private popups: Popup[] = [];
+  private flags: Flag[] = [];
+  private flagsT = 0;        // time to the next look for flags ahead
+  private flagLabels: Phaser.GameObjects.Text[] = [];
+  /** Missions still open when the dive started, checked as you go so finishing one is a moment in the dive. */
+  private goals: Goal[] = [];
+  private goalT = 0;
   private runClose = 0;
   private runBonus = 0; // coins from close calls
   private runAir = 0;
@@ -228,6 +273,8 @@ export class GameScene extends Phaser.Scene {
   private place: () => number = Math.random;
   /** Diving today's Daily Dive (seeded; spawn timers then count distance, not time). */
   private daily = false;
+  /** The day this Daily Dive started on: past midnight UTC it still belongs to that day's trench. */
+  private runDay = '';
   private moved = 0;
   /** How far past its timer this frame went when a creature or kelp spawns (Daily Dive only). */
   private lag = 0;
@@ -322,6 +369,16 @@ export class GameScene extends Phaser.Scene {
       rotate: { min: 0, max: 360 }, alpha: { start: 1, end: 0 }, tint: [0xffd23f, 0xff7a2f, 0xffffff], emitting: false,
     }).setDepth(12);
 
+    this.popups = Array.from({ length: POPUPS }, () => ({
+      age: POPUP_TIME, dy: 0,
+      text: this.add.text(0, 0, '', { fontFamily: 'Fredoka, sans-serif', fontSize: '17px', fontStyle: '700', color: '#ffffff', stroke: '#16233b', strokeThickness: 5 })
+        .setOrigin(0.5).setDepth(13).setVisible(false).setResolution(view.dpr * this.k),
+    }));
+
+    this.flagLabels = Array.from({ length: FLAG_LABELS }, () =>
+      this.add.text(0, 0, '', { fontFamily: 'Fredoka, sans-serif', fontSize: '13px', fontStyle: '600', color: '#ffffff', stroke: '#16233b', strokeThickness: 4 })
+        .setOrigin(0.5, 1).setDepth(12).setVisible(false).setResolution(view.dpr * this.k));
+
     const kb = this.input.keyboard!;
     this.keys = kb.addKeys({ space: 'SPACE', up: 'UP', down: 'DOWN', w: 'W', s: 'S', left: 'LEFT', right: 'RIGHT', a: 'A', d: 'D' }) as GameScene['keys'];
     kb.addCapture('SPACE,UP,DOWN,LEFT,RIGHT');
@@ -363,10 +420,12 @@ export class GameScene extends Phaser.Scene {
     kb.on('keydown-P', () => this.togglePause());
     kb.on('keydown-E', () => this.fireSpecial());
     kb.on('keydown-SHIFT', () => this.fireSpecial());
-    // Space / Enter dive from the menus, but never while typing a name or reading the leaderboard.
+    // Space / Enter dive from the title, but never while typing a name.
+    // Only from the title hub itself: not from a menu over it, nor when a focused button takes the key.
+    // The results card has its own keys (see ui.init), once it's up, so a panicked Space can't skip it.
     const keyStart = () => {
-      if (ui.typing() || ui.isOpen('board') || ui.askingAge()) return;
-      if (this.state === 'title' || this.state === 'over') this.startRun(this.state === 'over' && this.daily);
+      if (this.state !== 'title' || !ui.isOpen('title') || ui.typing() || ui.popupOpen() || document.activeElement?.closest('button, a')) return;
+      this.startRun();
     };
     kb.on('keydown-SPACE', keyStart);
     kb.on('keydown-ENTER', keyStart);
@@ -398,8 +457,8 @@ export class GameScene extends Phaser.Scene {
       again: () => this.startRun(this.daily),
       pause: () => this.pause(),
       resume: () => this.resume(),
-      restart: () => this.startRun(this.daily),
-      menu: () => this.toTitle(),
+      restart: () => { this.leaveDive(); this.startRun(this.daily); },
+      menu: () => { this.leaveDive(); this.toTitle(); },
       skin: id => this.setSkin(id),
       cave: id => this.setCave(id),
       special: () => this.fireSpecial(),
@@ -408,7 +467,7 @@ export class GameScene extends Phaser.Scene {
         // Let the name field receive Space and the arrow keys.
         const kb = this.input.keyboard!;
         kb.enabled = !on;
-        if (on) kb.disableGlobalCapture(); else kb.enableGlobalCapture();
+        this.captureKeys(!on && this.state === 'play');
       },
     });
     // Pearls used to unlock suits directly; they're coins now. Convert any saved pearls once.
@@ -419,6 +478,12 @@ export class GameScene extends Phaser.Scene {
     cloud.onRestore(() => this.restored());
     lagos.onRestore(() => this.restored());
     this.toTitle();
+  }
+
+  /** While diving, Space and the arrows are the game's; in the menus the browser keeps them (scrolling, pressing a focused button). */
+  private captureKeys(on: boolean) {
+    const kb = this.input.keyboard!;
+    if (on) kb.enableGlobalCapture(); else kb.disableGlobalCapture();
   }
 
   /** A newer cloud save replaced this device's progress: reload what the scene keeps in memory. */
@@ -481,6 +546,7 @@ export class GameScene extends Phaser.Scene {
     sfx.resume();
     music.play(this.def.song, 0.3);
     this.state = 'title';
+    this.captureKeys(false);
     this.dist = 0;
     this.runBest = this.best;
     this.diverY = this.caveMid(0);
@@ -503,6 +569,7 @@ export class GameScene extends Phaser.Scene {
     this.rng = Math.random;
     if (daily) {
       this.def = dailyRun.cave;
+      this.runDay = dailyRun.day;
       this.best = dailyRun.best;
     } else {
       this.def = currentCave();
@@ -546,6 +613,19 @@ export class GameScene extends Phaser.Scene {
     this.bestWarned = false;
     this.bestPassed = false;
     this.runPearls = 0;
+    this.stopT = 0;
+    this.squash = this.squashV = 0;
+    this.pearlNote = 0;
+    this.pearlT = 0;
+    this.rowStreak = 0;
+    this.smashes = 0;
+    this.flags = [];
+    this.flagsT = 0;
+    const friend = daily ? challenge.depth : 0;
+    if (friend) this.flags.push({ name: 'Your friend', depth: friend, friend: true, passed: false });
+    this.goals = openGoals();
+    this.goalT = 0;
+    ui.goal(null);
     this.runClose = 0;
     this.sight = null;
     this.nextSight = rand(12, 30);
@@ -581,6 +661,7 @@ export class GameScene extends Phaser.Scene {
     this.beepT = 0;
     this.diver.setVisible(true).setAlpha(1).setRotation(0);
     this.state = 'play';
+    this.captureKeys(true);
     ui.screen(null);
     ui.hud(true);
     ui.setBest(this.best);
@@ -601,7 +682,7 @@ export class GameScene extends Phaser.Scene {
       this.turboT = this.turboMax = HEAD_START_TURBO;
       this.nextPerk += PERK_GAP[0] * this.tune.perkGap * 10; // you've had your Turbo; the next power-up comes later (no extra roll, see `streams`)
       this.perkCount = 1;
-      this.cameras.main.flash(180, 255, 190, 110);
+      this.flash(180, 255, 190, 110);
       this.time.delayedCall(300, () => { if (this.state === 'play') ui.damage('Head Start!', true); });
     }
     // A cave's own tip, on the first dive there.
@@ -616,23 +697,49 @@ export class GameScene extends Phaser.Scene {
   }
 
   private pause() {
+    if (ui.countingDown) { this.repause(); return; }
     if (this.state !== 'play') return;
     this.state = 'paused';
+    this.captureKeys(false);
     this.touches.clear();
     sfx.suspend();
     ui.screen('pause');
   }
 
+  /** Back into the dive after a quick 3-2-1, so you're never dropped straight onto a mine. */
   private resume() {
-    if (this.state !== 'paused') return;
-    this.state = 'play';
+    if (this.state !== 'paused' || ui.countingDown) return;
     sfx.resume();
     ui.screen(null);
+    ui.countdown(() => {
+      if (this.state !== 'paused') return;
+      this.state = 'play';
+      this.captureKeys(true);
+    });
   }
 
   private togglePause() {
     if (this.state === 'play') this.pause();
-    else if (this.state === 'paused') this.resume();
+    else if (this.state === 'paused') { if (ui.countingDown) this.pause(); else this.resume(); }
+  }
+  /** Paused again (or the tab was hidden) during the 3-2-1. */
+  private repause() {
+    ui.stopCountdown();
+    sfx.suspend();
+    ui.screen('pause');
+  }
+
+  /**
+   * Leaving a dive from the pause menu (Restart or Menu) still counts it: its depth, coins, missions and
+   * chests are paid as if it had ended there. Only a dive that barely started counts for nothing.
+   */
+  private leaveDive() {
+    if (this.state !== 'paused') return;
+    ui.stopCountdown();
+    if (this.dist / 10 < QUIT_MIN) return;
+    this.dropCombo();
+    ui.combo(null);
+    this.settle('Left the dive');
   }
 
   private onVisibility = () => {
@@ -648,6 +755,10 @@ export class GameScene extends Phaser.Scene {
       this.diverY *= f;
       for (const o of this.obs) { o.y *= f; o.y0 *= f; o.floor *= f; }
       for (const p of this.items) p.y *= f;
+      for (const b of this.balls) b.y *= f;
+      for (const h of [...this.kelps, ...this.anchors, ...this.decks]) h.len *= f;
+      for (const h of [...this.vents, ...this.spears]) h.reach *= f;
+      if (this.treasure) this.treasure.y *= f;
     }
     this.lastH = this.H;
     this.pause();
@@ -664,6 +775,9 @@ export class GameScene extends Phaser.Scene {
     this.exhaust.killAll();
     this.pops.killAll();
     this.sparks.killAll();
+    for (const p of this.popups) { p.age = POPUP_TIME; p.text.setVisible(false); }
+    this.flags = [];
+    for (const t of this.flagLabels) t.setVisible(false);
   }
 
   // ---------- Simulation
@@ -672,10 +786,14 @@ export class GameScene extends Phaser.Scene {
     const raw = Math.min(0.033, deltaMs / 1000);
     // The lifeline save plays out in slow motion for a moment.
     if (this.state === 'play') this.slowT = Math.max(0, this.slowT - raw);
-    const dt = this.slowT > 0 ? raw * this.slowRate : raw;
+    // Hit-stop: the whole trench holds still for a few frames, so a hit lands with weight.
+    const stopped = this.stopT > 0;
+    if (this.state !== 'paused') this.stopT = Math.max(0, this.stopT - raw);
+    const dt = stopped ? 0 : this.slowT > 0 ? raw * this.slowRate : raw;
     this.clock += dt;
+    if (this.state !== 'paused' && this.state !== 'saveme') this.juice(raw);
 
-    if (this.state === 'play') this.step(dt);
+    if (this.state === 'play') { if (!stopped) this.step(dt); }
     else if (this.state !== 'paused' && this.state !== 'saveme') this.idle(dt);
     this.draw();
   }
@@ -758,8 +876,15 @@ export class GameScene extends Phaser.Scene {
     this.dist += this.moved;
     ui.setDepth(Math.floor(depth));
     this.chaseBest(depth);
+    this.chaseFlags(depth, dt);
     this.ambient.setDepth(depth);
-    music.setIntensity(0.45 + Math.min(0.55, depth / 450));
+    // The music fills in with depth, and a hot combo brings the next layers in early.
+    music.setIntensity(0.45 + Math.min(0.55, depth / 450 + (this.comboT > 0 ? this.combo * 0.04 : 0)));
+    if (this.comboT > 0 && this.combo >= COMBO_HOT && (this.glitterT -= dt) <= 0) {
+      this.glitterT = 0.07;
+      this.sparks.emitParticleAt(this.dist - 16, this.diverY + rand(-8, 8), 1); // a sparkling trail while the combo is hot
+    }
+    this.checkGoals(depth, dt);
 
     // Timers
     this.invuln = Math.max(0, this.invuln - dt);
@@ -770,6 +895,7 @@ export class GameScene extends Phaser.Scene {
       this.turboT = Math.max(0, this.turboT - dt);
       this.exhaust.emitParticleAt(this.dist - 14, this.diverY + rand(-6, 6), 2);
       if (!this.turboT) {
+        this.smashes = 0;
         this.invuln = Math.max(this.invuln, 1);
         if (this.kickoff) { this.kickoff = false; this.shieldT = Math.max(this.shieldT, HEAD_START_SHIELD); ui.damage('Shield up!', true); }
         else ui.damage('Turbo over', true);
@@ -798,7 +924,7 @@ export class GameScene extends Phaser.Scene {
     ui.lowO2(low);
     if (low) {
       this.beepT -= dt;
-      if (this.beepT <= 0) { this.beepT = 0.55; sfx.tone(880, 0.07, { type: 'square', vol: 0.025 }); }
+      if (this.beepT <= 0) { this.beepT = lerp(0.26, 0.6, clamp(this.oxy / 25, 0, 1)); sfx.tone(880, 0.07, { type: 'square', vol: 0.025 }); }
     }
 
     const bi = biomeIndex(this.def.biomes, depth);
@@ -808,7 +934,7 @@ export class GameScene extends Phaser.Scene {
       // Every new zone opens with a breather and a row of pearls before the climb starts again.
       this.calmUntil = depth + CALM;
       this.nextPearls = Math.min(this.nextPearls, 120);
-      this.cameras.main.flash(260, 180, 230, 255);
+      this.flash(260, 180, 230, 255);
       sfx.tone(392, 0.7, { vol: 0.08 });
       sfx.tone(587, 0.9, { vol: 0.06, delay: 0.08 });
       buzz(20);
@@ -877,6 +1003,50 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Warn when your best depth is near, and celebrate passing it mid-dive. */
+  /** Other divers' flags: plant the ones still out of sight ahead, and call out each one you pass. */
+  private chaseFlags(depth: number, dt: number) {
+    for (const f of this.flags) {
+      if (f.passed || depth < f.depth) continue;
+      f.passed = true;
+      if (f.friend) {
+        ui.banner('You beat your friend!', `Past ${f.depth.toLocaleString()} m`);
+        this.flash(260, 255, 160, 205);
+        this.sparks.explode(24, this.dist + 20, this.diverY);
+        sfx.tone(587, 0.2, { vol: 0.08 }); sfx.tone(740, 0.2, { vol: 0.08, delay: 0.09 }); sfx.tone(1175, 0.45, { vol: 0.08, delay: 0.18 });
+        buzz([15, 30, 25]);
+      } else {
+        this.popup(`Passed ${f.name}!`, '#9fe0ff');
+        this.sparks.explode(8, this.dist + 20, this.diverY);
+        sfx.tone(880, 0.12, { type: 'triangle', vol: 0.06 }); sfx.tone(1175, 0.22, { type: 'triangle', vol: 0.06, delay: 0.08 });
+        buzz(12);
+      }
+    }
+    if ((this.flagsT -= dt) > 0) return;
+    this.flagsT = 0.5;
+    const seen = (this.dist + this.W) / 10; // never pop one up on screen
+    for (const r of rivals.near(depth, this.daily ? this.runDay : undefined)) {
+      if (r.depth <= seen || Math.abs(r.depth - this.runBest) < FLAG_CLEAR || this.flags.some(f => Math.abs(f.depth - r.depth) < FLAG_CLEAR)) continue;
+      this.flags.push({ name: r.name, depth: r.depth, friend: false, passed: false });
+    }
+  }
+
+  /** A small flag on the trench floor, with a dashed line across the trench if `line` is its strength (0: none). */
+  private drawFlag(g: Phaser.GameObjects.Graphics, fx: number, col: number, line: number) {
+    const [ceil, floor] = cave(fx, this.H, this.cv, this.def.shape);
+    if (line) for (let y = ceil + 6; y < floor - 6; y += 16) {
+      const y2 = Math.min(y + 9, floor - 6);
+      g.lineStyle(6, OUTLINE, line); g.lineBetween(fx, y, fx, y2);
+      g.lineStyle(3, col, line); g.lineBetween(fx, y, fx, y2);
+    }
+    g.lineStyle(5, OUTLINE, 1); g.lineBetween(fx, floor + 2, fx, floor - 46);
+    g.lineStyle(2.4, 0xeef4f9, 1); g.lineBetween(fx, floor + 2, fx, floor - 46);
+    const wave = Math.sin(this.clock * 4) * 3;
+    const flag = [{ x: fx, y: floor - 46 }, { x: fx + 26, y: floor - 40 + wave }, { x: fx, y: floor - 32 }];
+    g.fillStyle(col, 1); g.fillPoints(flag, true);
+    g.lineStyle(2.5, OUTLINE, 1); g.strokePoints(flag, true);
+    return floor;
+  }
+
   private chaseBest(depth: number) {
     if (this.runBest <= 0) return;
     if (this.bestPassed) { ui.setBest(Math.floor(depth), true); return; }
@@ -887,7 +1057,7 @@ export class GameScene extends Phaser.Scene {
     if (depth < this.runBest) return;
     this.bestPassed = true;
     ui.banner('New record!', 'Past your best');
-    this.cameras.main.flash(260, 255, 214, 90);
+    this.flash(260, 255, 214, 90);
     this.sparks.explode(24, this.dist + 20, this.diverY);
     sfx.tone(523, 0.2, { vol: 0.08 }); sfx.tone(659, 0.2, { vol: 0.08, delay: 0.09 }); sfx.tone(1046, 0.45, { vol: 0.08, delay: 0.18 });
     buzz([15, 30, 25]);
@@ -898,6 +1068,7 @@ export class GameScene extends Phaser.Scene {
    * more coins to the combo pot; the pot banks when the window runs out, and a hit before then loses it.
    */
   private closeCall() {
+    if (this.turboT > 0 || this.invuln > 0 || this.using('phase')) return; // nothing could touch you: no thrill, no coins
     const charm = this.gear.has('charm');
     this.combo = this.comboT > 0 ? Math.min(COMBO_MAX, this.combo + 1) : 1;
     this.comboWin = charm ? CHARM_WINDOW : COMBO_WINDOW;
@@ -908,8 +1079,11 @@ export class GameScene extends Phaser.Scene {
     sfx.tone(660 + this.combo * 80, 0.1, { type: 'triangle', vol: 0.07, slideTo: 990 + this.combo * 80 });
     buzz(this.combo >= 5 ? 18 : 10);
     this.sparks.explode(3 + this.combo * 2, this.dist + 6, this.diverY);
-    if (this.combo === 5 || this.combo === COMBO_MAX) {
-      this.cameras.main.flash(140, 255, 220, 120);
+    this.popup(this.combo > 1 ? `Close! ×${this.combo}` : 'Close!', this.combo >= COMBO_HOT ? '#ffd23f' : '#b6fff0');
+    sfx.noise(0.14, 0.05, 1800, 0.7); // the whoosh of it going by
+    this.punch(-0.12);
+    if (this.combo === COMBO_HOT || this.combo === COMBO_MAX) {
+      this.flash(140, 255, 220, 120);
       sfx.tone(1046, 0.15, { type: 'triangle', vol: 0.07, delay: 0.08 });
     }
   }
@@ -1023,7 +1197,7 @@ export class GameScene extends Phaser.Scene {
     this.vy = dir * WALL_BOUNCE;
     if (this.wallT > 0) return;
     this.wallT = WALL_BONK_GAP;
-    this.cameras.main.shake(80, 0.002);
+    this.shake(80, 0.002);
     sfx.tone(150, 0.08, { type: 'triangle', vol: 0.07, slideTo: 110 });
     this.pops.explode(3, this.dist, y - dir * DIVER_R);
     buzz(8);
@@ -1065,11 +1239,18 @@ export class GameScene extends Phaser.Scene {
 
   private hitCreature(o: Obstacle) {
     if (this.using('phase')) return; // Ghost drifts straight through
-    if (this.turboT > 0) { // Turbo bowls straight through
+    if (this.turboT > 0) { // Turbo bowls straight through, a coin a smash
       o.dead = true;
-      this.sparks.explode(12, o.x, o.y);
-      sfx.noise(0.2, 0.08, 1200);
-      buzz(10);
+      this.smashes++;
+      this.runBonus++;
+      this.sparks.explode(16, o.x, o.y);
+      this.pops.explode(6, o.x, o.y);
+      this.popup(this.smashes > 1 ? `Smash ×${this.smashes}` : 'Smash!', '#ffd23f');
+      sfx.noise(0.2, 0.09, 1200);
+      sfx.tone(196 * 2 ** (Math.min(12, this.smashes * 2) / 12), 0.16, { type: 'triangle', vol: 0.09, slideTo: 98 });
+      this.shake(70, 0.003);
+      this.stopT = STOP_SMASH;
+      buzz(14);
       return;
     }
     if (this.invuln > 0) return;
@@ -1104,9 +1285,12 @@ export class GameScene extends Phaser.Scene {
     this.hearts--;
     this.invuln = this.perk === 'blink' ? DIVER_PERK.blink : HIT_INVULN;
     ui.setHearts(this.hearts);
+    this.rowStreak = 0;
+    this.punch(0.38);
+    this.stopT = this.hearts > 0 ? STOP_HIT : STOP_LAST;
     if (this.hearts <= 0) { this.die(reason); return; }
-    this.cameras.main.shake(260, 0.01);
-    this.cameras.main.flash(160, 255, 90, 120);
+    this.shake(260, 0.01);
+    this.flash(160, 255, 90, 120);
     buzz([30, 30, 50]);
     sfx.tone(240, 0.3, { type: 'sawtooth', vol: 0.07, slideTo: 120 });
     ui.damage('Ouch!');
@@ -1132,7 +1316,7 @@ export class GameScene extends Phaser.Scene {
     this.vy = clamp(this.caveMid(this.dist) - this.diverY, -1, 1) * 260;
     this.pops.explode(22, this.dist, this.diverY);
     this.sparks.explode(16, this.dist, this.diverY);
-    this.cameras.main.flash(300, 255, 214, 90);
+    this.flash(300, 255, 214, 90);
     sfx.tone(523, 0.2, { vol: 0.09 }); sfx.tone(784, 0.25, { vol: 0.08, delay: 0.1 }); sfx.tone(1046, 0.5, { vol: 0.08, delay: 0.2 });
     buzz([20, 40, 60]);
     ui.damage('Lifeline saved you!', true);
@@ -1168,7 +1352,7 @@ export class GameScene extends Phaser.Scene {
     this.runSpecials++;
     if (s.id === 'wind') { this.oxy = 100; this.shieldT = Math.max(this.shieldT, s.time); }
     else if (s.id === 'dash') { this.turboT = this.turboMax = Math.max(this.turboT, s.time); }
-    else if (s.id === 'bloom') { this.withRng(Math.random, () => this.spawnRowAt('pearl', 14, 26)); this.magnetT = Math.max(this.magnetT, s.time); }
+    else if (s.id === 'bloom') { this.withRng(Math.random, () => this.spawnRowAt('pearl', 14, 26, false, false)); this.magnetT = Math.max(this.magnetT, s.time); }
     else if (s.id === 'puff') {
       for (const o of this.obs) {
         if (o.dead || Math.hypot(o.x - this.dist, o.y - this.diverY) > PUFF_RANGE) continue;
@@ -1179,7 +1363,7 @@ export class GameScene extends Phaser.Scene {
       sfx.noise(0.25, 0.1, 900);
     } else if (s.id === 'steady') { this.slowT = s.time; this.slowRate = STEADY_RATE; }
     this.pops.explode(18, this.dist, this.diverY);
-    this.cameras.main.flash(200, 190, 240, 255);
+    this.flash(200, 190, 240, 255);
     sfx.tone(523, 0.12, { vol: 0.08 }); sfx.tone(784, 0.14, { vol: 0.08, delay: 0.06 }); sfx.tone(1046, 0.3, { vol: 0.07, delay: 0.12 });
     buzz([12, 20, 12]);
     ui.damage(`${s.name}!`, true);
@@ -1194,7 +1378,7 @@ export class GameScene extends Phaser.Scene {
       this.kickoff = true; // a short shield to land safely, as with the Head Start gadget
       this.turboT = this.turboMax = Math.max(this.turboT, MEGA_TURBO);
       this.perkCount = Math.max(this.perkCount, 1);
-      this.cameras.main.flash(180, 255, 190, 110);
+      this.flash(180, 255, 190, 110);
     } else if (id === 'doubler') this.doubler = true;
     else this.addCharge(1);
     sfx.tone(660, 0.1, { vol: 0.08, slideTo: 990 });
@@ -1203,6 +1387,10 @@ export class GameScene extends Phaser.Scene {
     ui.setBoosters(boosters.held().filter(b => !this.usedBoosters.has(b.id)));
     return true;
   }
+
+  /** Camera shake and full-screen flashes, both left out for players who ask their device for less motion. */
+  private shake(ms: number, amount: number) { if (!reduceMotion.matches) this.cameras.main.shake(ms, amount); }
+  private flash(ms: number, r: number, g: number, b: number) { if (!reduceMotion.matches) this.cameras.main.flash(ms, r, g, b); }
 
   private perkEnded() { if (!this.shieldT && !this.magnetT) ui.setPerk(null, 0); }
 
@@ -1223,6 +1411,7 @@ export class GameScene extends Phaser.Scene {
         return false;
       }
       if (p.x > leftEdge + 100) return true;
+      if (p.row && !p.row.missed) { p.row.missed = true; this.rowStreak = 0; }
       p.sprite.destroy(); p.glow.destroy();
       return false;
     });
@@ -1231,11 +1420,12 @@ export class GameScene extends Phaser.Scene {
   private take(p: Pickup) {
     if (p.type === 'air') {
       this.runAir++;
+      if (this.oxy < 10) this.popup('Phew!', '#96e6ff');
       this.oxy = Math.min(100, this.oxy + this.bubbleAir);
       sfx.tone(rand(620, 820), 0.12, { vol: 0.12, slideTo: 1200 });
       buzz(8);
       this.pops.explode(7, p.x, p.y);
-      this.tweens.add({ targets: this.diver, scaleX: TEX_SCALE * 1.18, scaleY: TEX_SCALE * 0.86, duration: 90, yoyo: true, ease: 'Quad.easeOut' });
+      this.punch(0.2);
     } else if (p.type === 'pearl') {
       const lucky = this.gear.has('luckyclam') && Math.random() < LUCKY_CLAM;
       const n = (lucky ? 2 : 1) * (this.using('gold') ? 2 : 1); // Royal's Gold Rush doubles them
@@ -1243,8 +1433,13 @@ export class GameScene extends Phaser.Scene {
       if (n > 1) this.sparks.explode(6, p.x, p.y);
       ui.setPearls(this.runPearls);
       this.addCharge(n / SPECIAL_PEARLS);
-      sfx.tone(1180 + (this.runPearls % 5) * 120, 0.08, { type: 'triangle', vol: 0.06 });
+      // Pearls in a row play up the scale, so a clean row sounds like a little tune.
+      this.pearlNote = this.runT - this.pearlT < PEARL_BREAK ? this.pearlNote + 1 : 0;
+      this.pearlT = this.runT;
+      sfx.tone(784 * 2 ** (PEARL_NOTES[Math.min(this.pearlNote, PEARL_NOTES.length - 1)] / 12), 0.1, { type: 'triangle', vol: 0.06 });
       this.sparks.explode(3, p.x, p.y);
+      this.punch(0.05);
+      if (p.row && --p.row.left <= 0 && !p.row.missed) this.wholeRow();
     } else if (p.type === 'chest') {
       this.takeChest(p);
     } else if (p.type === 'shell') {
@@ -1259,10 +1454,83 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** Every pearl of a row: a coin or more, and it keeps a running close-call combo alive (without raising it). */
+  private wholeRow() {
+    this.rowStreak++;
+    const n = Math.min(ROW_MAX, this.rowStreak);
+    if (this.comboT > 0) {
+      this.comboPot += n;
+      this.comboT = this.comboWin;
+      ui.combo(this.combo, this.comboPot);
+    } else this.runBonus += n;
+    this.popup(`Perfect! +${n}`, '#ffc2e6');
+    const root = 1047 * 2 ** ((n - 1) * 2 / 12);
+    sfx.tone(root, 0.14, { type: 'triangle', vol: 0.06 }); sfx.tone(root * 1.5, 0.24, { type: 'triangle', vol: 0.06, delay: 0.07 });
+    this.sparks.explode(8, this.dist + 8, this.diverY);
+    buzz(12);
+  }
+
+  /** Knock the diver's squash spring: positive squashes wide, negative stretches tall. */
+  private punch(v: number) { this.squashV += v * 14; }
+
+  /** A word or number floating up beside the diver. It rides along with them, so it can be read at any speed. */
+  private popup(text: string, color: string) {
+    const live = this.popups.filter(p => p.age < POPUP_TIME && p.age < 0.3);
+    const p = this.popups.reduce((a, b) => (b.age > a.age ? b : a));
+    p.age = 0;
+    p.dy = live.length * 18; // two at once stack instead of overlapping
+    p.text.setText(text).setColor(color).setVisible(true);
+  }
+
+  /** The feel of it, in real time (it keeps going through slow motion): the squash spring, the rush of water and the popups. */
+  private juice(dt: number) {
+    this.squashV += (-420 * this.squash - 22 * this.squashV) * dt;
+    this.squash = clamp(this.squash + this.squashV * dt, -0.3, 0.3);
+    this.rush += ((this.turboT > 0 && this.state === 'play' ? 1 : 0) - this.rush) * Math.min(1, dt * 7);
+    for (const p of this.popups) {
+      if (p.age >= POPUP_TIME) continue;
+      p.age += dt;
+      const t = Math.min(1, p.age / POPUP_TIME), pop = Math.min(1, p.age / 0.1);
+      p.text.setVisible(t < 1).setAlpha(t < 0.6 ? 1 : (1 - t) / 0.4).setScale(0.6 + 0.4 * pop + 0.15 * Math.sin(pop * Math.PI))
+        .setPosition(this.dist + 34, Math.max(24, this.diverY - 34 - p.dy - 26 * (1 - (1 - t) ** 2)));
+    }
+  }
+
+  /** What this dive has done so far, in the missions' terms (`dives` and `daily` only count once it's over). */
+  private stats() {
+    const depth = Math.floor(this.dist / 10);
+    return {
+      depth, pearls: this.runPearls, air: this.runAir, perks: this.runPerks, closeCalls: this.runClose,
+      cleanDepth: this.cleanDepth < 0 ? depth : this.cleanDepth,
+      anglers: this.runAnglers, eels: this.runEels, specials: this.runSpecials, treasures: this.runTreasures,
+    } as Record<string, number>;
+  }
+
+  /** Call out a mission the moment it's done, and once when it's nearly there. The coins are paid when the dive ends. */
+  private checkGoals(depth: number, dt: number) {
+    if (depth < QUIT_MIN || (this.goalT -= dt) > 0) return;
+    this.goalT = 0.25;
+    const s = this.stats();
+    for (const g of this.goals) {
+      const v = g.from + (s[g.stat] ?? 0);
+      if (v >= g.target) {
+        this.goals = this.goals.filter(x => x !== g);
+        ui.goal(g.text, 'Mission done!', g.reward);
+        sfx.tone(659, 0.12, { vol: 0.07 }); sfx.tone(880, 0.12, { vol: 0.07, delay: 0.08 }); sfx.tone(1318, 0.3, { vol: 0.07, delay: 0.16 });
+        buzz([12, 25, 12]);
+        return;
+      }
+      if (g.near || g.target < 5 || v < g.target * 0.8 || v <= g.from) continue;
+      g.near = true;
+      ui.goal(g.text, `Almost! ${(g.target - v).toLocaleString()} to go`);
+      return;
+    }
+  }
+
   private givePerk(type: Perk) {
     if (type === 'shield') this.shieldT = this.shieldTime;
     else if (type === 'magnet') this.magnetT = this.magnetTime;
-    else if (type === 'turbo') { this.turboT = this.turboMax = TURBO_TIME; this.cameras.main.flash(140, 255, 190, 110); }
+    else if (type === 'turbo') { this.turboT = this.turboMax = TURBO_TIME; this.punch(0.3); this.flash(140, 255, 190, 110); }
     else { this.lifeline = true; ui.setLifeline(true); }
   }
 
@@ -1281,7 +1549,7 @@ export class GameScene extends Phaser.Scene {
     ui.damage(this.runChests > 1 ? `Treasure chest ×${this.runChests}!` : 'Treasure chest! Open it after the dive', true);
     this.sparks.explode(26, p.x, p.y);
     this.pops.explode(10, p.x, p.y);
-    this.cameras.main.flash(180, 255, 214, 90);
+    this.flash(180, 255, 214, 90);
     sfx.tone(659, 0.15, { vol: 0.08 }); sfx.tone(880, 0.15, { vol: 0.08, delay: 0.08 }); sfx.tone(1318, 0.4, { vol: 0.08, delay: 0.16 });
     buzz([15, 25, 15]);
   }
@@ -1352,6 +1620,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private animate(o: Obstacle, dt: number) {
+    if (this.frozen(o)) return; // Flash: no bobbing or weaving either
     o.ph += dt;
     if (o.kind === 'jelly') o.y = o.y0 + Math.sin(o.ph * 1.4) * o.amp;
     if (o.kind === 'mine') o.dy = Math.sin(o.ph * 2) * 5;
@@ -1658,7 +1927,7 @@ export class GameScene extends Phaser.Scene {
         const dx = this.dist - mx, dy = this.diverY - my, len = Math.hypot(dx, dy) || 1;
         this.balls.push({ x: mx, y: my, vx: (dx / len) * BALL_CLOSE, vy: (dy / len) * BALL_CLOSE });
         this.pops.explode(10, mx, my);
-        this.cameras.main.shake(90, 0.003);
+        this.shake(90, 0.003);
         sfx.noise(0.45, 0.16, 220, 0.8);
         sfx.tone(110, 0.35, { type: 'sawtooth', vol: 0.07, slideTo: 42 });
         buzz(12);
@@ -1852,7 +2121,7 @@ export class GameScene extends Phaser.Scene {
     ui.damage(`+${n} Sea Heart${n > 1 ? 's' : ''}! (${shells.count})`, true);
     this.slowT = SLOWMO_TIME * (big ? 1.8 : 1.2);
     this.invuln = Math.max(this.invuln, 1.2);
-    this.cameras.main.flash(big ? 700 : 450, r.glow >> 16, (r.glow >> 8) & 255, r.glow & 255);
+    this.flash(big ? 700 : 450, r.glow >> 16, (r.glow >> 8) & 255, r.glow & 255);
     const burst = this.add.particles(0, 0, 'star', {
       lifespan: { min: 700, max: 1400 }, speed: { min: 50, max: big ? 300 : 220 }, scale: { start: TEX_SCALE * 1.6, end: 0 },
       rotate: { min: 0, max: 360 }, alpha: { start: 1, end: 0 }, tint: [r.glow, 0xffffff, mixNum(r.glow, 0xffffff, 0.5)], emitting: false,
@@ -2179,12 +2448,13 @@ export class GameScene extends Phaser.Scene {
     // Drifting from rest under a steady push with the water's drag (2.6): y = (a/k)t - (a/k²)(1 - e^-kt).
     const a = dir * STEER * push, drag = 2.6, speed = this.speed;
     const [t0, b0] = cave(x0, this.H, this.cv, this.def.shape), y0 = (t0 + b0) / 2 - dir * (b0 - t0) * 0.22;
+    const row: PearlRow = { left: 7, missed: false };
     for (let i = 0; i < 7; i++) {
       const x = x0 + 60 + (i * (len - 80)) / 6, t = (x - x0) / speed;
       const [tt, bb] = cave(x, this.H, this.cv, this.def.shape);
       const y = clamp(y0 + (a / drag) * t - (a / (drag * drag)) * (1 - Math.exp(-drag * t)), tt + 34, bb - 34);
       this.items.push({
-        type: 'pearl', x, y, ph: rand(0, TAU),
+        type: 'pearl', x, y, ph: rand(0, TAU), row,
         sprite: this.add.image(x, y, PICKUP_TEX.pearl).setScale(TEX_SCALE).setDepth(11),
         glow: this.glow(PICKUP_GLOW.pearl).setDepth(10.5),
       });
@@ -2527,7 +2797,8 @@ export class GameScene extends Phaser.Scene {
     this.withRng(this.place, () => this.spawnRowAt(type, n, gap, daring));
   }
   /** spawnRow with whatever `this.rng` is now (Pearl Bloom's pearls use visual randomness: they're not part of the course). */
-  private spawnRowAt(type: Pickup['type'], n: number, gap: number, daring = false) {
+  private spawnRowAt(type: Pickup['type'], n: number, gap: number, daring = false, scored = type === 'pearl') {
+    const row = scored ? { left: n, missed: false } : undefined;
     const wx = this.dist - this.diverX() + this.W + 60 + (daring ? this.cr(0, 160) : 0);
     const [t, b] = cave(wx, this.H, this.cv, this.def.shape);
     const y = daring ? this.wallY(wx, t, b) : this.openY(wx, t + 40, b - 40, n * gap), arc = n > 3 ? this.cr(-30, 30) : 0;
@@ -2535,7 +2806,7 @@ export class GameScene extends Phaser.Scene {
       const x = wx + i * gap, f = n > 1 ? i / (n - 1) : 0;
       const py = clamp(y + Math.sin(f * Math.PI) * arc + (type === 'air' ? Math.sin(i * 1.7) * 14 : 0), t + 30, b - 30);
       this.items.push({
-        type, x, y: py, ph: rand(0, TAU),
+        type, x, y: py, ph: rand(0, TAU), row,
         sprite: this.add.image(x, py, PICKUP_TEX[type]).setScale(TEX_SCALE).setDepth(11),
         glow: this.glow(PICKUP_GLOW[type]).setDepth(10.5),
       });
@@ -2576,10 +2847,12 @@ export class GameScene extends Phaser.Scene {
     if (shells.count < cost && !adOk) { this.endDive(reason); return; }
     this.state = 'saveme';
     this.sparks.explode(14, this.dist, this.diverY);
-    this.cameras.main.shake(200, 0.008);
+    this.shake(200, 0.008);
     buzz([30, 30, 50]);
     sfx.tone(240, 0.3, { type: 'sawtooth', vol: 0.07, slideTo: 120 });
-    sfx.suspend();
+    // The sound stays on (hushed music, ticking countdown): suspending it held every tick back until the revive, then played them all at once.
+    music.setIntensity(0.15);
+    this.captureKeys(false);
     void ui.saveMe(reason, cost, shells.count, adOk ? ads.rewarded('save-me') : null, adsLeft).then(choice => {
       if (this.state !== 'saveme') return;
       sfx.resume();
@@ -2588,6 +2861,8 @@ export class GameScene extends Phaser.Scene {
       else if (choice !== 'shell' || !shells.spend(cost)) { this.endDive(reason); return; }
       this.saves++;
       this.state = 'play';
+      this.captureKeys(true);
+      this.touches.clear();
       this.hearts = this.rookie ? HEARTS + 2 : HEARTS;
       ui.setHearts(this.hearts, this.hearts);
       this.oxy = 100;
@@ -2600,7 +2875,7 @@ export class GameScene extends Phaser.Scene {
       this.diverY = this.caveMid(this.dist);
       this.vy = 0;
       this.pops.explode(22, this.dist, this.diverY);
-      this.cameras.main.flash(260, 120, 230, 255);
+      this.flash(260, 120, 230, 255);
       sfx.tone(523, 0.2, { vol: 0.09 }); sfx.tone(784, 0.25, { vol: 0.08, delay: 0.1 }); sfx.tone(1046, 0.5, { vol: 0.08, delay: 0.2 });
       ui.damage('Back in the dive!', true);
     });
@@ -2608,9 +2883,10 @@ export class GameScene extends Phaser.Scene {
 
   private endDive(reason: string) {
     this.state = 'over';
+    this.captureKeys(false);
     this.sparks.explode(26, this.dist, this.diverY);
     this.pops.explode(14, this.dist, this.diverY);
-    this.cameras.main.shake(380, 0.012);
+    this.shake(380, 0.012);
     buzz([40, 30, 90]);
     sfx.tone(180, 0.5, { type: 'sawtooth', vol: 0.08, slideTo: 60 });
     sfx.noise(0.4, 0.1, 500);
@@ -2623,25 +2899,33 @@ export class GameScene extends Phaser.Scene {
     this.specialT = 0;
     this.boosterOpen = false;
     ui.setBoosters(null);
+    ui.lowO2(false);
+    ui.hint(null);
+    ui.guide(false);
+    const card = this.settle(reason);
+    this.time.delayedCall(450, () => { if (this.state === 'over') ui.showOver(card); });
+  }
 
+  /** Count a finished dive: records, boards, coins, missions, chests. Returns what the results card shows. */
+  private settle(reason: string): Parameters<typeof ui.showOver>[0] {
     const depth = Math.floor(this.dist / 10);
     const prevBest = this.runBest, boardBest = topBest();
-    let isBest = false, opened: CaveDef | null = null, dailyBonus = 0;
+    let isBest = false, opened: CaveDef[] = [], dailyBonus = 0;
     if (dev.on) {
       // Dev mode: a test dive records no best (it would reach the boards on the next sync).
     } else if (this.daily) {
       // The Daily Dive has its own best and board, and doesn't count towards cave bests or unlocks.
-      const d = dailyRun.finish(depth);
+      const d = dailyRun.finish(depth, this.runDay);
       isBest = d.isBest; dailyBonus = d.bonus;
       this.best = dailyRun.best;
-      if (!dev.on) void this.postDaily(depth); // dev-mode dives stay off the boards
+      if (this.runDay === dailyRun.day) void this.postDaily(depth);
     } else {
       const key = bestKey(this.def.id), locked = CAVES.filter(c => !isUnlocked(c));
       // Read the saved best, not the in-memory one: a cloud restore may have raised it mid-dive.
       this.best = Math.max(this.best, store.get(key, 0));
       isBest = depth > this.best;
       if (isBest) { this.best = depth; store.set(key, depth); }
-      opened = locked.find(isUnlocked) ?? null;
+      opened = locked.filter(isUnlocked);
     }
     if (!dev.on) lagos.score(depth); // inside Lagos Life: their leaderboard (it keeps each player's best)
     // The leaderboard takes your deepest dive in any cave.
@@ -2655,16 +2939,11 @@ export class GameScene extends Phaser.Scene {
     const bonus = deepMissions.bonus * this.def.pay * (this.perk === 'coins' ? DIVER_PERK.coins : 1); // harder caves (and Royal) pay more
     // The Coin Doubler booster and the bought Coin Doubler (Lagos Life) each add ×1, so both make ×3; then the tuning's coin rate.
     const twice = (1 + (this.doubler ? 1 : 0) + (lagos.doubler ? 1 : 0)) * this.tune.coinRate;
-    const runCoins = Math.round((this.runPearls + Math.floor(depth / 40)) * bonus) * twice; // ~25–45 for a good dive at x1
-    const closeCoins = Math.round(this.runBonus * bonus) * twice;
+    const runCoins = Math.round((this.runPearls + Math.floor(depth / 40)) * bonus * twice); // ~25–45 for a good dive at x1
+    const closeCoins = Math.round(this.runBonus * bonus * twice);
     coins.add(runCoins + closeCoins);
     const coinsBefore = coins.balance;
-    const stats = {
-      depth, pearls: this.runPearls, air: this.runAir, perks: this.runPerks, closeCalls: this.runClose,
-      cleanDepth: this.cleanDepth < 0 ? depth : this.cleanDepth,
-      anglers: this.runAnglers, eels: this.runEels, specials: this.runSpecials, treasures: this.runTreasures,
-      dives: 1, daily: this.daily ? 1 : 0,
-    };
+    const stats = { ...this.stats(), dives: 1, daily: this.daily ? 1 : 0 };
     const { results, rankUp } = deepMissions.report(stats);
     const today = dailyMissions.report(stats);
     lifetime.add({ eels: this.runEels, anglers: this.runAnglers, pearls: this.runPearls, dives: 1, metres: depth, closeCalls: this.runClose, specials: this.runSpecials });
@@ -2677,19 +2956,19 @@ export class GameScene extends Phaser.Scene {
       saves: this.saves, adSaves: this.adSaves, pearls: this.runPearls, coins: runCoins + closeCoins, chests: this.runChests, diver: this.skin,
     });
 
-    ui.lowO2(false);
-    ui.hint(null);
-    ui.guide(false);
-    this.time.delayedCall(450, () => {
-      if (this.state !== 'over') return;
-      ui.showOver({
+    return {
         depth, reason, zone: this.def.biomes[this.biome].name, best: this.best, isBest, pearls: this.runPearls,
-        close: soClose(depth, prevBest, ' m'), results, rankUp, opened: opened?.name ?? null, chests,
+        close: soClose(depth, prevBest, ' m'), results, rankUp, opened: opened.map(c => c.name), next: this.daily ? null : this.nextCave(), chests,
         hunt: { before: huntBefore, won: huntWon }, daily: this.daily, today, newDivers,
         adCoins: dev.on || !this.tune.adDoubleCoins ? 0 : runCoins + closeCoins,
-        earned: [{ label: `Dive ×${(bonus * twice).toFixed(1)}`, n: runCoins }, { label: 'Close calls', n: closeCoins }, { label: 'Missions', n: missionCoins }, { label: 'Daily Dive', n: dailyBonus }],
-      });
-    });
+        earned: [{ label: `Dive ×${(bonus * twice).toFixed(1)}`, n: runCoins }, { label: 'Bonus', n: closeCoins }, { label: 'Missions', n: missionCoins }, { label: 'Daily Dive', n: dailyBonus }],
+    };
+  }
+
+  /** The nearest cave this one still has to open, and how deep that takes: something to dive again for. */
+  private nextCave() {
+    const c = CAVES.filter(x => x.unlock?.cave === this.def.id && !isUnlocked(x)).sort((a, b) => a.unlock!.depth - b.unlock!.depth)[0];
+    return c ? { name: c.name, best: this.best, need: c.unlock!.depth } : null;
   }
 
   /** Post a Daily Dive to the day's board, then show where it ranks today. */
@@ -2748,7 +3027,7 @@ export class GameScene extends Phaser.Scene {
     for (const m of MOTES) {
       const x = (((m.x * W - this.dist * m.z * 0.6) % W) + W) % W, y = (m.y * H + T * 10 * m.z * flake) % H, s = (1.6 * m.z + 0.6) * flake;
       this.snow.fillStyle(0xdcf0ff, 0.28 * m.z * flake);
-      this.snow.fillRect(x, y, s, s);
+      this.snow.fillRect(x, y, s + this.rush * 90 * m.z, s); // Turbo: the water streaks past
     }
 
     // Far rock silhouettes for depth (slower parallax, no outline).
@@ -2832,24 +3111,20 @@ export class GameScene extends Phaser.Scene {
       }
     }
     this.drawDecor(g, x0, W, H, T, pal.rock);
-    // A flag on the trench floor at your best depth (its glowing line across the trench is drawn below).
+    // Flags on the trench floor: your best depth (its glowing line across the trench is drawn below) and other divers'.
     const bestX = this.runBest * 10, bestOn = this.runBest > 0 && bestX > x0 - 40 && bestX < x0 + W + 40;
-    if (bestOn) {
-      const fx = bestX, col = 0xffc43d;
-      const [ceil, floor] = cave(fx, H, this.cv, this.def.shape);
-      const la = this.bestPassed ? 0.35 : 1;
-      for (let y = ceil + 6; y < floor - 6; y += 16) {
-        const y2 = Math.min(y + 9, floor - 6);
-        g.lineStyle(6, OUTLINE, la); g.lineBetween(fx, y, fx, y2);
-        g.lineStyle(3, col, la); g.lineBetween(fx, y, fx, y2);
-      }
-      g.lineStyle(5, OUTLINE, 1); g.lineBetween(fx, floor + 2, fx, floor - 46);
-      g.lineStyle(2.4, 0xeef4f9, 1); g.lineBetween(fx, floor + 2, fx, floor - 46);
-      const wave = Math.sin(T * 4) * 3;
-      const flag = [{ x: fx, y: floor - 46 }, { x: fx + 26, y: floor - 40 + wave }, { x: fx, y: floor - 32 }];
-      g.fillStyle(col, 1); g.fillPoints(flag, true);
-      g.lineStyle(2.5, OUTLINE, 1); g.strokePoints(flag, true);
+    if (bestOn) this.drawFlag(g, bestX, 0xffc43d, this.bestPassed ? 0.35 : 1);
+    let label = 0;
+    for (const f of this.flags) {
+      const fx = f.depth * 10;
+      if (fx < x0 - 80 || fx > x0 + W + 80) continue;
+      const floor = this.drawFlag(g, fx, f.friend ? FLAG_FRIEND : FLAG_RIVAL, f.friend ? (f.passed ? 0.35 : 1) : 0);
+      const text = `${f.name} ${f.depth.toLocaleString()} m`, t = this.flagLabels[label++];
+      if (!t) break;
+      if (t.text !== text) t.setText(text);
+      t.setPosition(fx, floor - 52).setAlpha(f.passed ? 0.5 : 1).setVisible(true);
     }
+    for (; label < this.flagLabels.length; label++) this.flagLabels[label].setVisible(false);
 
     // Kelp clumps you can get tangled in: tall swaying strands with leaves.
     for (const k of this.kelps) {
@@ -2924,6 +3199,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     const tilt = this.state === 'over' ? 0.9 : clamp(this.vy / 700, -0.45, 0.45);
+    this.diver.setScale(TEX_SCALE * (1 + this.squash), TEX_SCALE * (1 - this.squash));
     this.diver.setPosition(this.dist, this.diverY).setRotation(this.state === 'play' || this.state === 'paused' ? tilt : this.diver.rotation);
     if (this.state === 'play') this.diver.setAlpha(this.using('phase') ? 0.45 + Math.sin(this.clock * 8) * 0.1 : this.invuln > 0 && Math.sin(this.clock * 40) > 0 ? 0.35 : 1);
     this.shieldRing.setVisible(this.shieldT > 0 && this.state !== 'over')

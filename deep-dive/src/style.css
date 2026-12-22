@@ -1278,6 +1278,7 @@ body.dev-mode::after {
 }
 .title-hero .k-logo { font-size: clamp(36px, min(12cqw, 14cqh), 76px); white-space: nowrap; }
 .title-tag { display: none; margin-top: 8px; font-size: 16px; opacity: .95; }
+.title-hero .title-best { margin-top: 7px; }
 /* Your best in the chosen cave, right under the logo: the number to beat. */
 .title-best {
   display: inline-flex; align-items: center; gap: 8px; padding: 3px 18px 3px 4px; border-radius: 999px;
@@ -1315,7 +1316,7 @@ body.dev-mode::after {
   background: #ffd23f; border: 2px solid var(--k-outline); font-size: 12px; font-weight: 700; color: var(--k-ink); white-space: nowrap;
 }
 .showcase-special svg { width: 12px; height: 12px; fill: var(--k-ink); }
-.showcase-name > svg { width: 14px; height: 14px; flex: none; fill: none; stroke: #b6fff0; stroke-width: 3; }
+.showcase-name > svg { width: 14px; height: 14px; flex: none; fill: none; color: #b6fff0; }
 @container hero (min-height: 460px) {
   .title-tag { display: block; }
   .showcase canvas { width: max(90px, min(380px, 92cqw, (100cqh - 236px) * 1.78)); }
@@ -1413,6 +1414,7 @@ body.dev-mode::after {
   .tile-ico { width: 44px; height: 44px; border-radius: 14px; }
   .tile-ico svg { width: 23px; height: 23px; }
   .title-dock { gap: 10px; }
+  .title-hero .title-best { margin-top: 10px; } /* clear of the logo's p when the tagline is hidden */
   .title-dock .dive-btn { min-height: 62px; font-size: 28px; }
 }
 /* ---------- Treasures: the rare-find collection (and the little treasure row on each cave card). */
@@ -1468,3 +1470,64 @@ body.dev-mode::after {
 .in-lagos .tab.lagos-only { display: revert; }
 .in-lagos #board .tabs, .in-lagos #nameForm, .in-lagos #privacy, .in-lagos #install, .in-lagos #account { display: none !important; }
 .shop-coin { width: 44px; height: 44px; }
+
+/* ---------- Mission chip during a dive: bottom right, clear of the special button and the zone banner */
+.goal {
+  position: absolute; right: calc(var(--safe-r) + 12px); bottom: calc(var(--safe-b) + 14px);
+  display: flex; align-items: center; gap: 8px; max-width: min(300px, 44%); padding: 6px 12px 6px 8px;
+  border: 2.5px solid var(--k-outline); border-radius: 16px; background: rgba(22, 35, 59, .78); color: #fff;
+  pointer-events: none; animation: goal-in 2.6s ease both;
+}
+.goal[hidden] { display: none; }
+.goal i { flex: none; width: 24px; height: 24px; display: grid; place-items: center; color: #9fb3cc; }
+.goal i svg { width: 100%; height: 100%; fill: currentColor; }
+.goal span { display: grid; line-height: 1.15; min-width: 0; }
+.goal small { font-size: 11px; font-weight: 700; color: #ffd23f; }
+.goal b { font-size: 13px; font-weight: 600; }
+.goal em { flex: none; display: inline-flex; align-items: center; gap: 1px; font-style: normal; font-weight: 700; font-size: 14px; color: #ffd23f; white-space: nowrap; }
+.goal em .k-coin { width: 15px; height: 15px; }
+.goal.done { background: rgba(20, 96, 52, .9); }
+.goal.done small { color: #b6ffcb; }
+.goal.done i { color: #ffd23f; }
+@keyframes goal-in { 0% { opacity: 0; transform: translateX(40px); } 10%, 88% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateX(20px); } }
+
+/* 3-2-1 after a pause */
+.countdown {
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  font-size: 84px; font-weight: 700; color: #fff; text-shadow: var(--k-text-outline), 0 6px 0 var(--k-outline);
+}
+.countdown[hidden] { display: none; }
+.countdown.pop { animation: count-pop .45s ease both; }
+@keyframes count-pop { 0% { opacity: 0; transform: scale(1.5); } 30%, 75% { opacity: 1; transform: none; } 100% { opacity: 0; transform: scale(.8); } }
+
+/* Results card: how far the next cave is */
+.over-next { margin-bottom: 8px; text-align: center; padding: 6px 10px; border-radius: 12px; background: #e6f1ff; box-shadow: inset 0 0 0 2px #8fc3f5; font-size: 13px; color: var(--k-ink); }
+.over-next[hidden] { display: none; }
+.over-next span { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: wrap; }
+.over-next svg { width: 16px; height: 16px; fill: currentColor; }
+.over-next > i { display: block; height: 6px; margin-top: 4px; border-radius: 3px; background: rgba(22, 35, 59, .14); overflow: hidden; }
+.over-next > i > b { display: block; height: 100%; border-radius: 3px; background: #3aa8ff; transform-origin: left; }
+@media (prefers-reduced-motion: reduce) { .goal, .countdown.pop { animation: none; } }
+
+/* ---------- A friend's Daily Dive challenge: on the title, and the share button on the results */
+.challenge-card {
+  appearance: none; cursor: pointer; font: inherit; color: var(--k-ink); text-align: left; width: 100%; min-width: 0;
+  display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 6px 10px 6px 7px; border-radius: 999px;
+  background: var(--k-panel); border: 3px solid var(--k-outline); box-shadow: 0 4px 0 var(--k-outline), inset 0 0 0 3px #ffb3c8;
+  transition: transform .08s ease, box-shadow .08s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.challenge-card[hidden], .over-share[hidden], .over-share b[hidden] { display: none; }
+.challenge-card:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--k-outline), inset 0 0 0 3px #ffb3c8; }
+.challenge-card:focus-visible { outline: 4px solid #fff; outline-offset: 3px; }
+.challenge-card .daily-ico { width: 40px; height: 40px; }
+.challenge-card .daily-ico svg { width: 21px; height: 21px; }
+.challenge-text { flex: 1; min-width: 0; display: grid; line-height: 1.2; }
+.challenge-text b { font-size: 16px; font-weight: 700; }
+.challenge-text small { font-size: 12px; font-weight: 600; color: var(--k-ink-soft); }
+.challenge-go {
+  flex: none; padding: 5px 13px; border-radius: 999px; border: 2.5px solid var(--k-outline); font-size: 15px; font-weight: 700;
+  color: #fff; background: linear-gradient(180deg, #ff8fa8, #ff5a7a); text-shadow: 0 1.5px 0 var(--k-outline);
+}
+.over-share { margin-bottom: 8px; text-align: center; font-size: 14px; color: var(--k-ink); }
+.over-share b { display: block; margin-bottom: 4px; }

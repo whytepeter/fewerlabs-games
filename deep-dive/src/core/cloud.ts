@@ -34,7 +34,7 @@ const useEmulators = env.VITE_FIREBASE_EMULATORS === 'true';
 
 const SAVED_AT = 'cloud:savedAt';
 /** Keys that stay on this device: settings and the sync's own bookkeeping. */
-const LOCAL_ONLY = new Set(['sound', 'music', 'haptics', 'devMode', 'tuning', 'analyticsQueue', 'consent', SAVED_AT]);
+const LOCAL_ONLY = new Set(['sound', 'music', 'haptics', 'devMode', 'tuning', 'analyticsQueue', 'consent', 'challenge', SAVED_AT]);
 const PUSH_DELAY = 2000;
 const NAME_MAX = 16;
 
@@ -380,6 +380,20 @@ export const cloud = {
       return (await f.fs.getDocs(q)).docs.map(d => ({ name: String(d.get('name')), best: Number(d.get('best')), me: d.id === f.uid }));
     } catch (e) {
       warn('leaderboard', e);
+      return null;
+    }
+  },
+
+  /** The next diver deeper than `best` (never you), all time or on one `day`'s board. Null when there's none, or offline. */
+  async nextAbove(best: number, day?: string): Promise<Score | null> {
+    const f = await starting;
+    if (!f) return null;
+    try {
+      const q = f.fs.query(scores(f, day), f.fs.where('best', '>', best), f.fs.orderBy('best'), f.fs.limit(2)); // 2: one may be you
+      const d = (await f.fs.getDocs(q)).docs.find(x => x.id !== f.uid);
+      return d ? { name: cleanName(String(d.get('name'))) || 'Diver', best: Number(d.get('best')), me: false } : null;
+    } catch (e) {
+      warn('rivals', e);
       return null;
     }
   },

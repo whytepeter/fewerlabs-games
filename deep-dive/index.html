@@ -71,6 +71,8 @@
 
     <div id="banner" class="banner" aria-live="polite"><small id="bannerLabel">Entering</small><span id="bannerText"></span></div>
     <div id="toast" class="toast" aria-live="polite"></div>
+    <div id="goal" class="goal" hidden aria-live="polite"></div>
+    <div id="countdown" class="countdown" hidden aria-hidden="true"></div>
     <div id="hint" class="hint" hidden><span class="hint-finger"></span><span id="hintText"></span></div>
     <div id="guide" class="guide" hidden aria-hidden="true">
       <span class="guide-halo"></span>
@@ -125,6 +127,7 @@
             <div class="howto-card"><span class="howto-ico"><i data-icon="bubble"></i></span><b>Bubbles</b><span>refill air</span></div>
             <div class="howto-card"><span class="howto-ico howto-ico--pink"><i data-icon="heart"></i></span><b id="howLives">3 lives</b><span>dodge critters</span></div>
           </div>
+          <button class="challenge-card" id="challengeCard" type="button" hidden><span class="daily-ico"><i data-icon="trophy"></i></span><span class="challenge-text" id="challengeText"></span><span class="challenge-go">Go</span></button>
           <button class="title-quests" id="titleQuests" type="button" aria-label="Missions">
             <span class="tq-head"><b>Next mission</b><small id="tqSet"></small></span>
             <span class="tq-list" id="tqList"></span>
@@ -409,6 +412,8 @@
             <button class="save-nudge" id="saveNudge" type="button" hidden>Don't lose this record: <b>save your progress</b> and get a free Sea Heart</button>
           </div>
           <div class="over-side">
+            <div class="over-next" id="overNext" hidden></div>
+            <div class="over-share" id="overShare" hidden><b id="shareNote" hidden></b><button class="k-btn k-btn--pink k-btn--sm k-btn--block" id="shareBtn" type="button"></button></div>
             <ul class="k-missions" id="overMissions"></ul>
             <div class="hunt over-hunt" id="overHunt" hidden></div>
             <div class="over-today" id="overToday" hidden></div>
