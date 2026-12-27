@@ -5,9 +5,62 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "ignoreCommand": "bash ../scripts/vercel-ignore.sh",
-  "rewrites": [{ "source": "/((?!assets/|sw\\.js|workbox-|manifest|icon|favicon|pwa-|maskable-|apple-touch-|games/).*)", "destination": "/index.html" }],
+  "redirects": [
+    {
+      "source": "/:page(game|play)/deep-dive",
+      "destination": "https://deepdive.fewerlabs.dev/",
+      "permanent": true
+    },
+    {
+      "source": "/:page(game|play)/ripple",
+      "destination": "https://ripple.fewerlabs.dev/",
+      "permanent": true
+    },
+    {
+      "source": "/:page(game|play)/skip",
+      "destination": "https://skip.fewerlabs.dev/",
+      "permanent": true
+    },
+    {
+      "source": "/:page(game|play)/street-clash",
+      "destination": "https://streetclash.fewerlabs.dev/",
+      "permanent": true
+    },
+    {
+      "source": "/:page(game|play)/draw-am",
+      "destination": "https://www.drawam.app/",
+      "permanent": true
+    },
+    {
+      "source": "/privacy",
+      "destination": "https://fewerlabs.dev/privacy",
+      "permanent": true
+    },
+    {
+      "source": "/about",
+      "destination": "https://fewerlabs.dev/about",
+      "permanent": true
+    },
+    {
+      "source": "/contact",
+      "destination": "https://fewerlabs.dev/contact",
+      "permanent": true
+    },
+    {
+      "source": "/((?!sw\\.js$).*)",
+      "destination": "https://fewerlabs.dev/#games",
+      "permanent": true
+    }
+  ],
   "headers": [
-    { "source": "/sw.js", "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }] },
-    { "source": "/assets/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
+    {
+      "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    }
   ]
 }

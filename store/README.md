@@ -1,5 +1,9 @@
 # Fewer Labs Games (store)
 
+> **Retired, December 2026.** Every game has its own link now, and [fewerlabs.dev](https://fewerlabs.dev) lists them all. `games.fewerlabs.dev` only redirects: old game links go to that game, `/privacy`, `/about` and `/contact` go to fewerlabs.dev, and everything else goes to its games list (see `vercel.json`). The build stays so that `sw.js` can clear the offline copy from browsers that visited the store. Keep this project and its domain deployed, or old links and installed copies break.
+>
+> The policy pages now live in the `site` repo. The rest of this README describes the store as it was.
+
 The storefront for every Fewer Labs game. It lists the games, shows a details page for each, and plays them inside the store on phone and desktop. Each game is hosted on its own site; the store loads it in a frame.
 
 - **Featured:** Draw Am, which opens on its own site (see "External games" below).
@@ -33,8 +37,8 @@ In development, the embedded games are loaded from their own dev servers on the 
 
 | Domain | Vercel project |
 |---|---|
-| `fewerlabs.dev`, `www.fewerlabs.dev` | the homepage (separate `site` repo); it also serves `ads.txt` and redirects `/privacy`, `/about`, `/contact` here |
-| `games.fewerlabs.dev` | this store |
+| `fewerlabs.dev`, `www.fewerlabs.dev` | the homepage (separate `site` repo); it also serves `ads.txt`, `/privacy`, `/about` and `/contact` |
+| `games.fewerlabs.dev` | this project, redirects only |
 | `deepdive.fewerlabs.dev` | Deep Dive |
 | `ripple.fewerlabs.dev` | Ripple |
 | `skip.fewerlabs.dev` | Skip |

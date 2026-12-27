@@ -4,7 +4,7 @@ Fewer Labs' games and the store that hosts them. Each folder is its own project 
 
 | Folder | Project |
 |---|---|
-| [`store/`](store/) | Fewer Labs Games: the storefront that lists every game and plays them on phone and desktop |
+| [`store/`](store/) | Retired storefront; `games.fewerlabs.dev` now only redirects to each game and to fewerlabs.dev |
 | [`deep-dive/`](deep-dive/) | Deep Dive: dive a darkening trench, one button (landscape) or steering (portrait) |
 | [`ripple/`](ripple/) | Ripple: tap ripples to push paper boats to their docks |
 | [`skip/`](skip/) | Skip: skip a stone across an endless lake with perfectly timed taps |

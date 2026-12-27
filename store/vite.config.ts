@@ -7,6 +7,9 @@ export default defineConfig({
   build: { target: 'es2022' },
   plugins: [
     VitePWA({
+      // The store is retired (see README.md). Browsers that visited it still have its offline copy;
+      // this service worker deletes that copy, so they reach the redirects in vercel.json.
+      selfDestroying: true,
       // A new version waits until the visitor taps Update (src/core/pwa.ts).
       registerType: 'prompt',
       injectRegister: false,
