@@ -5,7 +5,11 @@ export default defineConfig({
   // --host so the dev server is reachable from a phone on the same Wi-Fi
   server: { host: true },
   preview: { host: true },
-  build: { target: 'es2022', chunkSizeWarningLimit: 2000 },
+  build: {
+    target: 'es2022', chunkSizeWarningLimit: 2000,
+    // The game, and the How to play page (plain HTML that search engines can read)
+    rollupOptions: { input: ['index.html', 'how-to-play/index.html'] },
+  },
   plugins: [
     VitePWA({
       // 'prompt': a new version waits until the player taps Update (see src/core/pwa.ts),

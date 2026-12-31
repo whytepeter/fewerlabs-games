@@ -1,7 +1,8 @@
 {
   "name": "Deep Dive",
   "short_name": "Deep Dive",
-  "description": "Sink as deep as you dare. One button, endless trench.",
+  "description": "A free online diving game. Steer down a deep-sea trench and see how deep you can go.",
+  "categories": ["games"],
   "id": "/",
   "start_url": "/",
   "scope": "/",

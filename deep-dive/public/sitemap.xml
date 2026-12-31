@@ -2,6 +2,10 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://deepdive.fewerlabs.dev/</loc>
-    <lastmod>2026-10-26</lastmod>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://deepdive.fewerlabs.dev/how-to-play</loc>
+    <lastmod>2027-01-01</lastmod>
   </url>
 </urlset>

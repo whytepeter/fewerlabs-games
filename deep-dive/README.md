@@ -71,6 +71,7 @@ Deep Dive is listed on [Lagos Life](https://lagoslife.app/developers/docs) at `h
 ## Structure
 
 ```
+how-to-play/      the guide at /how-to-play, written for players and search engines; update it when caves, controls or lives change
 index.html        the page (HUD and menus are HTML, styled by src/core/kit.css + src/style.css)
 public/           icon.svg, generated app icons, manifest.webmanifest (npm run icons regenerates icons)
 src/main.ts       boots Phaser and the UI
